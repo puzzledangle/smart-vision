@@ -1,0 +1,7 @@
+[
+  {"question":"How many people are there?","expected_type":"exact","notes":"Compare with current scene count."},
+  {"question":"What objects are visible?","expected_type":"manual","notes":"Check classes against image."},
+  {"question":"Is there a laptop?","expected_type":"exact","notes":"Check detection metadata."},
+  {"question":"What objects are near the laptop?","expected_type":"manual","notes":"Near means image-plane geometry, not physical distance."},
+  {"question":"Describe the scene.","expected_type":"manual","notes":"Check for grounded, concise description."}
+]

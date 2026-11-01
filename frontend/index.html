@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Vision // Adaptive Multi-Model Perception Engine</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+
+  <!-- Top Navigation & Command Bar -->
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-icon">⚡</div>
+      <div>
+        <div class="brand-title">SMART VISION</div>
+        <div class="brand-subtitle">Adaptive Multi-Model Intelligence</div>
+      </div>
+    </div>
+
+    <div class="header-status">
+      <div class="status-pill">
+        <span id="connDot" class="status-dot"></span>
+        <span id="connStatus">Connecting WS...</span>
+      </div>
+
+      <button id="adaptiveToggleBtn" class="toggle-btn active" title="Toggle Condition-Aware Adaptive Enhancement">
+        <span>⚡ ADAPTIVE GATING:</span>
+        <b id="adaptiveToggleText">ENABLED</b>
+      </button>
+
+      <div class="status-pill" style="border-color: rgba(6, 182, 212, 0.4);">
+        <span style="color: var(--cyan);">MODEL:</span>
+        <b id="modelNameDisplay">YOLO11n + ByteTrack</b>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-container">
+
+    <!-- Source Switcher Tabs -->
+    <div class="tabs-bar">
+      <div class="tabs-group">
+        <button id="tabVideo" class="tab-btn active">
+          <span>🎬</span> Video Lab
+        </button>
+        <button id="tabWebcam" class="tab-btn">
+          <span>📷</span> Live Webcam (30 FPS)
+        </button>
+        <button id="tabImage" class="tab-btn">
+          <span>🖼️</span> Static Image
+        </button>
+      </div>
+
+      <div style="font-size: 0.8rem; color: var(--text-muted); display: flex; align-items: center; gap: 8px;">
+        <span id="globalModeHint">Stream Mode: Real-Time Interactive Pipeline</span>
+      </div>
+    </div>
+
+    <!-- Main Workspace Grid -->
+    <div class="workspace-grid">
+
+      <!-- LEFT: Viewport & Playback Controls -->
+      <section class="glass-panel" style="gap: 12px;">
+
+        <!-- Viewport Display Canvas -->
+        <div class="viewport-wrapper" id="viewportContainer">
+          <!-- Active rendered frame (updated on every processed frame) -->
+          <img id="displayImage" alt="Real-time perception stream" style="display: none;">
+
+          <!-- Placeholder when idle -->
+          <div id="viewportPlaceholder" class="placeholder-view">
+            <div class="placeholder-icon" id="placeholderIcon">🎬</div>
+            <div style="font-weight: 600; font-size: 1rem; color: var(--text-main);" id="placeholderTitle">Video Lab Ready</div>
+            <div style="font-size: 0.82rem;" id="placeholderSubtitle">Select a benchmark video below, upload your own, or press Play Video!</div>
+          </div>
+
+          <!-- Real-Time HUD Overlay -->
+          <div class="hud-overlay" id="hudOverlay" style="display: none;">
+            <div class="hud-top">
+              <div class="hud-telemetry">
+                <div class="hud-chip highlight-green" id="hudFps">FPS: 0.0</div>
+                <div class="hud-chip highlight-cyan" id="hudLatency">LATENCY: 0 ms</div>
+                <div class="hud-chip" id="hudFrame">FRAME: #0</div>
+                <div class="hud-chip" id="hudObjects">OBJECTS: 0</div>
+              </div>
+
+              <div id="hudConditionBadge" class="hud-condition-badge clean">
+                <span class="status-dot online"></span>
+                <span id="hudConditionText">HEALTHY // PASSTHROUGH</span>
+              </div>
+            </div>
+
+            <div class="hud-bottom">
+              <div class="hud-chip highlight-cyan" id="hudTracked">
+                TRACKED: 0 INSTANCES
+              </div>
+
+              <div class="hud-actions">
+                <button class="hud-btn" id="btnSnapshot" title="Save annotated snapshot">
+                  📸 Snapshot
+                </button>
+                <button class="hud-btn" id="btnFullscreen" title="Toggle Fullscreen">
+                  ⛶
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Video Lab Controls (Visible in Video Lab Tab) -->
+        <div id="videoDeck" class="video-controls-deck">
+          <!-- Timeline row -->
+          <div class="timeline-row">
+            <input type="range" id="videoTimeline" class="timeline-slider" min="0" max="100" value="0" step="0.1">
+            <div class="time-readout" id="timeReadout">00:00 / 00:00</div>
+          </div>
+
+          <!-- Button Row -->
+          <div class="controls-button-row">
+            <div class="btn-group">
+              <button id="btnPlayPause" class="primary-btn">
+                <span id="playIcon">▶</span>
+                <span id="playText">Play Video</span>
+              </button>
+              <button id="btnRewind" class="secondary-btn" title="Rewind 3 seconds">⏪ -3s</button>
+              <button id="btnForward" class="secondary-btn" title="Forward 3 seconds">⏩ +3s</button>
+              <button id="btnResetTrack" class="secondary-btn" title="Reset ByteTrack IDs">🔄 Reset IDs</button>
+            </div>
+
+            <div class="btn-group">
+              <label class="secondary-btn" style="cursor: pointer;" title="Upload custom MP4/WebM">
+                📁 Upload Custom
+                <input type="file" id="videoFileInput" accept="video/*" style="display: none;">
+              </label>
+
+              <select id="speedSelect" class="secondary-btn" style="outline: none;">
+                <option value="0.5">0.5x</option>
+                <option value="1.0" selected>1.0x Speed</option>
+                <option value="1.5">1.5x</option>
+                <option value="2.0">2.0x</option>
+              </select>
+
+              <button id="btnLoopToggle" class="secondary-btn active" title="Toggle video loop">🔁 Loop: ON</button>
+            </div>
+          </div>
+
+          <!-- Sample Videos Carousel -->
+          <div class="samples-section">
+            <div class="section-label">⚡ Benchmark Samples (Click to Load & Run):</div>
+            <div class="samples-scroll" id="sampleVideosContainer">
+              <!-- Dynamically populated from /api/sample-videos -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Webcam Controls (Visible in Webcam Tab) -->
+        <div id="webcamDeck" class="video-controls-deck" style="display: none;">
+          <div class="controls-button-row">
+            <div class="btn-group">
+              <button id="btnWebcamStart" class="primary-btn">
+                <span>📹</span>
+                <span id="webcamBtnText">Start Live Camera</span>
+              </button>
+              <button id="btnWebcamResetTrack" class="secondary-btn">🔄 Reset ByteTrack IDs</button>
+            </div>
+
+            <div style="font-size: 0.8rem; color: var(--text-muted); display: flex; align-items: center; gap: 8px;">
+              <span>Resolution: <b>640×480 (Auto)</b></span>
+              <span>·</span>
+              <span>Pipeline: <b>Full Hardware Stream</b></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Image Upload Controls (Visible in Image Tab) -->
+        <div id="imageDeck" class="video-controls-deck" style="display: none;">
+          <div class="controls-button-row">
+            <div class="btn-group">
+              <label class="primary-btn" style="cursor: pointer;">
+                <span>📂 Select Image</span>
+                <input type="file" id="imageFileInput" accept="image/*" style="display: none;">
+              </label>
+              <button id="btnRunImageDetect" class="secondary-btn" disabled>🔍 Analyze Frame</button>
+            </div>
+
+            <div style="font-size: 0.8rem; color: var(--text-muted);">
+              Supports JPG, PNG, WEBP with high-precision freeze-frame inspection.
+            </div>
+          </div>
+        </div>
+
+      </section>
+
+
+      <!-- RIGHT: Interactive Live Intelligence Deck -->
+      <section class="glass-panel dashboard-deck">
+
+        <!-- Subtabs Navigation -->
+        <div class="subtabs-bar">
+          <button class="subtab-btn active" data-subtab="tabAdaptive">📊 Adaptive Pipeline</button>
+          <button class="subtab-btn" data-subtab="tabDetections">🏷️ Objects & IDs (<span id="countBadge">0</span>)</button>
+          <button class="subtab-btn" data-subtab="tabScene">🕸️ Scene Graph</button>
+          <button class="subtab-btn" data-subtab="tabVQA">💬 VQA Console</button>
+        </div>
+
+        <!-- Pane 1: Adaptive Pipeline Diagnostics -->
+        <div class="tab-pane active" id="paneAdaptive">
+          <div class="gauge-grid">
+            <!-- Brightness Gauge -->
+            <div class="gauge-card">
+              <div class="gauge-header">
+                <span class="gauge-label">Brightness (μ_g)</span>
+                <span class="gauge-value" id="valBrightness">—</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill brightness-fill" id="fillBrightness" style="width: 50%;"></div>
+              </div>
+              <div class="threshold-marker">
+                <span>0 (Pitch Black)</span>
+                <span style="color: var(--amber); font-weight: 700;">Threshold: 70</span>
+                <span>255 (Max)</span>
+              </div>
+            </div>
+
+            <!-- Sharpness Gauge -->
+            <div class="gauge-card">
+              <div class="gauge-header">
+                <span class="gauge-label">Sharpness (σ_L²)</span>
+                <span class="gauge-value" id="valSharpness">—</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill sharpness-fill" id="fillSharpness" style="width: 50%;"></div>
+              </div>
+              <div class="threshold-marker">
+                <span>0 (Heavy Blur)</span>
+                <span style="color: var(--purple); font-weight: 700;">Threshold: 100</span>
+                <span>500+</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Diagnostic Key-Value Table -->
+          <table class="diag-table">
+            <tr>
+              <td>Current Adaptive Mode</td>
+              <td id="diagAdaptiveStatus"><span style="color: var(--emerald);">Active & Gated</span></td>
+            </tr>
+            <tr>
+              <td>Triggered Enhancers</td>
+              <td id="diagTriggered"><span style="color: var(--text-dim);">None (Clean)</span></td>
+            </tr>
+            <tr>
+              <td>Base vs Adapted Conf</td>
+              <td id="diagConfShift">0.25 → 0.25</td>
+            </tr>
+            <tr>
+              <td>Enhancement Action</td>
+              <td id="diagAction">Zero-overhead passthrough</td>
+            </tr>
+            <tr>
+              <td>Total Latency / Pipeline Speed</td>
+              <td id="diagSpeed">0 ms (~0 FPS)</td>
+            </tr>
+          </table>
+
+          <div style="font-size: 0.74rem; color: var(--text-dim); line-height: 1.4; background: rgba(0,0,0,0.25); padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border);">
+            💡 <b>How it works:</b> Frames with μ_g &lt; 70 trigger LAB CLAHE luminance stretching. Frames with σ_L² &lt; 100 trigger 3×3 unsharp masking. Detection threshold is relaxed by -0.05 to surface suppressed candidates. Clean frames bypass with 0 overhead.
+          </div>
+        </div>
+
+        <!-- Pane 2: Detections & Tracking IDs -->
+        <div class="tab-pane" id="paneDetections">
+          <div class="section-label">Visible Class Counts:</div>
+          <div class="chips-container" id="classChipsContainer">
+            <span style="color: var(--text-dim); font-size: 0.8rem;">No objects detected yet.</span>
+          </div>
+
+          <div class="section-label" style="margin-top: 8px;">Persistent Track Instances (ByteTrack):</div>
+          <div class="tracked-list" id="trackedObjectsList">
+            <div style="color: var(--text-dim); font-size: 0.8rem; padding: 10px; text-align: center;">
+              Start streaming to view active track IDs.
+            </div>
+          </div>
+        </div>
+
+        <!-- Pane 3: 2D Scene Graph & Spatial Relations -->
+        <div class="tab-pane" id="paneScene">
+          <div class="section-label">2D Spatial Geometry (Left, Right, Above, Near, Inside):</div>
+          <div class="relationships-list" id="relationshipsList">
+            <div style="color: var(--text-dim); font-size: 0.8rem; padding: 10px; text-align: center;">
+              Spatial relationships will appear when multiple objects are detected.
+            </div>
+          </div>
+        </div>
+
+        <!-- Pane 4: VQA Console -->
+        <div class="tab-pane" id="paneVQA">
+          <div class="vqa-chat-box">
+            <div class="vqa-input-row">
+              <input type="text" id="vqaInput" class="vqa-input" placeholder="Ask a question about the current scene...">
+              <button id="btnAskVQA" class="primary-btn" style="padding: 8px 14px;">Ask</button>
+            </div>
+
+            <div class="vqa-presets">
+              <button class="preset-chip">How many people are there?</button>
+              <button class="preset-chip">What objects are visible?</button>
+              <button class="preset-chip">Is there a car?</button>
+              <button class="preset-chip">What objects are near the car?</button>
+              <button class="preset-chip">Describe this scene.</button>
+            </div>
+
+            <div class="vqa-answer-card" id="vqaAnswerCard">
+              <div class="answer-header">
+                <span id="vqaAnswerSource">AWAITING QUESTION</span>
+                <span id="vqaAnswerRoute">—</span>
+              </div>
+              <div id="vqaAnswerText" style="color: var(--text-main);">
+                Type a question above or click one of the presets to query the scene representation!
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </section>
+
+    </div>
+
+    <!-- Bottom Fine-Tuning Deck -->
+    <div class="tuning-panel">
+      <div class="slider-group">
+        <span>Confidence:</span>
+        <input type="range" id="sliderConf" class="slider-input" min="0.05" max="0.80" step="0.05" value="0.25">
+        <span class="slider-value" id="valSliderConf">0.25</span>
+      </div>
+
+      <div class="slider-group">
+        <span>IoU NMS:</span>
+        <input type="range" id="sliderIou" class="slider-input" min="0.10" max="0.80" step="0.05" value="0.45">
+        <span class="slider-value" id="valSliderIou">0.45</span>
+      </div>
+
+      <div style="display: flex; gap: 10px;">
+        <button id="btnResetSliders" class="secondary-btn" style="font-size: 0.76rem;">Reset Thresholds</button>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Hidden Playback & Capture Elements (Positioned offscreen with .sr-only-video to keep browser video decoding active at full 30 FPS!) -->
+  <video id="internalVideo" class="sr-only-video" playsinline muted crossorigin="anonymous"></video>
+  <video id="internalWebcam" class="sr-only-video" playsinline muted autoplay></video>
+  <canvas id="offscreenCanvas" style="display: none;"></canvas>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

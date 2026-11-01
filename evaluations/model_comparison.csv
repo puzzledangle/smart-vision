@@ -1,0 +1,11 @@
+model,condition,mode,precision,recall,f1,fps,latency_ms,notes
+yolo26n.pt,clean,fixed,0.77,0.59,0.67,,,COCO8 val 4 images - baseline evaluation
+yolo26n.pt,clean,adaptive,0.77,0.59,0.67,,,Identical to fixed - healthy frames pass through untouched
+yolo26n.pt,dark,fixed,0.75,0.71,0.73,,,Synthetic 4x darkening (x0.25 multiplier)
+yolo26n.pt,dark,adaptive,0.85,0.65,0.73,,,CLAHE on LAB L-channel - precision +0.10
+yolo26n.pt,blur,fixed,0.40,0.12,0.18,,,Severe Gaussian blur 21x21
+yolo26n.pt,blur,adaptive,0.29,0.12,0.17,,,Conf relaxation admits marginal proposals
+yolo26n.pt,dark+blur,fixed,0.40,0.12,0.18,,,Combined degradation
+yolo26n.pt,dark+blur,adaptive,0.25,0.12,0.16,,,Extreme combined degradation
+yolo11n.pt,clean,fixed,Not evaluated yet,Not evaluated yet,Not evaluated yet,Not evaluated yet,Not evaluated yet,Run on your hardware with evaluations/ablation.py
+yolo11s.pt,clean,fixed,Not evaluated yet,Not evaluated yet,Not evaluated yet,Not evaluated yet,Not evaluated yet,Run on your hardware with evaluations/ablation.py
