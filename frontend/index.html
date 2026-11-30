@@ -8,6 +8,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+  <!-- Chart.js for real-time temporal and performance analytics -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
 
@@ -16,25 +18,30 @@
     <div class="brand">
       <div class="brand-icon">⚡</div>
       <div>
-        <div class="brand-title">SMART VISION</div>
-        <div class="brand-subtitle">Adaptive Multi-Model Intelligence</div>
+        <div class="brand-title">SMART VISION <span class="badge-pro">PRO</span></div>
+        <div class="brand-subtitle">Adaptive Multi-Model Perception & Temporal Analytics</div>
       </div>
     </div>
 
     <div class="header-status">
       <div class="status-pill">
         <span id="connDot" class="status-dot"></span>
-        <span id="connStatus">Connecting WS...</span>
+        <span id="connStatus">Connecting...</span>
       </div>
 
       <button id="adaptiveToggleBtn" class="toggle-btn active" title="Toggle Condition-Aware Adaptive Enhancement">
-        <span>⚡ ADAPTIVE GATING:</span>
-        <b id="adaptiveToggleText">ENABLED</b>
+        <span>⚡ ADAPTIVE:</span>
+        <b id="adaptiveToggleText">ON</b>
+      </button>
+
+      <button id="splitViewToggleBtn" class="toggle-btn" title="Toggle Side-by-Side Dual View (Raw Degraded vs Enhanced)">
+        <span>🪞 DUAL VIEW:</span>
+        <b id="splitViewToggleText">OFF</b>
       </button>
 
       <div class="status-pill" style="border-color: rgba(6, 182, 212, 0.4);">
         <span style="color: var(--cyan);">MODEL:</span>
-        <b id="modelNameDisplay">YOLO11n + ByteTrack</b>
+        <b id="modelNameDisplay">YOLO11n</b>
       </div>
     </div>
   </header>
@@ -55,7 +62,8 @@
         </button>
       </div>
 
-      <div style="font-size: 0.8rem; color: var(--text-muted); display: flex; align-items: center; gap: 8px;">
+      <div style="font-size: 0.8rem; color: var(--text-muted); display: flex; align-items: center; gap: 12px;">
+        <span id="globalSessionBadge" class="session-badge idle">Session: Idle</span>
         <span id="globalModeHint">Stream Mode: Real-Time Interactive Pipeline</span>
       </div>
     </div>
@@ -100,6 +108,9 @@
               </div>
 
               <div class="hud-actions">
+                <button class="hud-btn" id="btnDualViewHud" title="Toggle Side-by-Side Dual View">
+                  🪞 Split View
+                </button>
                 <button class="hud-btn" id="btnSnapshot" title="Save annotated snapshot">
                   📸 Snapshot
                 </button>
@@ -202,9 +213,11 @@
         <!-- Subtabs Navigation -->
         <div class="subtabs-bar">
           <button class="subtab-btn active" data-subtab="tabAdaptive">📊 Adaptive Pipeline</button>
+          <button class="subtab-btn" data-subtab="tabCharts">📈 Live Charts</button>
           <button class="subtab-btn" data-subtab="tabDetections">🏷️ Objects & IDs (<span id="countBadge">0</span>)</button>
           <button class="subtab-btn" data-subtab="tabScene">🕸️ Scene Graph</button>
           <button class="subtab-btn" data-subtab="tabVQA">💬 VQA Console</button>
+          <button class="subtab-btn" data-subtab="tabHistory">📜 Sessions</button>
         </div>
 
         <!-- Pane 1: Adaptive Pipeline Diagnostics -->
@@ -272,7 +285,32 @@
           </div>
         </div>
 
-        <!-- Pane 2: Detections & Tracking IDs -->
+        <!-- Pane 2: Live Charts & Temporal Telemetry -->
+        <div class="tab-pane" id="paneCharts">
+          <div class="charts-container">
+            <div class="chart-wrapper">
+              <div class="chart-header">
+                <span class="chart-title">⚡ Real-Time FPS & Latency (ms)</span>
+                <span class="chart-subtitle" id="chartSpeedSubtitle">Avg: 0.0 FPS</span>
+              </div>
+              <div class="chart-canvas-box">
+                <canvas id="fpsLatencyChart"></canvas>
+              </div>
+            </div>
+
+            <div class="chart-wrapper">
+              <div class="chart-header">
+                <span class="chart-title">🌓 Optical Conditions (Brightness μ_g vs Sharpness σ_L²)</span>
+                <span class="chart-subtitle" id="chartQualitySubtitle">Condition: Clean</span>
+              </div>
+              <div class="chart-canvas-box">
+                <canvas id="qualityTelemetryChart"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pane 3: Detections & Tracking IDs -->
         <div class="tab-pane" id="paneDetections">
           <div class="section-label">Visible Class Counts:</div>
           <div class="chips-container" id="classChipsContainer">
@@ -287,7 +325,7 @@
           </div>
         </div>
 
-        <!-- Pane 3: 2D Scene Graph & Spatial Relations -->
+        <!-- Pane 4: 2D Scene Graph & Spatial Relations -->
         <div class="tab-pane" id="paneScene">
           <div class="section-label">2D Spatial Geometry (Left, Right, Above, Near, Inside):</div>
           <div class="relationships-list" id="relationshipsList">
@@ -297,7 +335,7 @@
           </div>
         </div>
 
-        <!-- Pane 4: VQA Console -->
+        <!-- Pane 5: VQA Console -->
         <div class="tab-pane" id="paneVQA">
           <div class="vqa-chat-box">
             <div class="vqa-input-row">
@@ -325,6 +363,25 @@
           </div>
         </div>
 
+        <!-- Pane 6: Analytics & Session History (Persistent SQLite) -->
+        <div class="tab-pane" id="paneHistory">
+          <div class="history-controls-bar">
+            <div>
+              <span class="section-label" style="margin: 0;">Recorded Analytics Sessions</span>
+              <div style="font-size: 0.76rem; color: var(--text-muted);">Backed by persistent SQLite relational storage</div>
+            </div>
+            <button id="btnRefreshSessions" class="secondary-btn" style="padding: 4px 10px; font-size: 0.78rem;">
+              🔄 Refresh List
+            </button>
+          </div>
+
+          <div class="session-list-container" id="sessionsList">
+            <div style="color: var(--text-dim); font-size: 0.8rem; padding: 15px; text-align: center;">
+              No recorded sessions yet. Play a video or webcam to automatically record telemetry.
+            </div>
+          </div>
+        </div>
+
       </section>
 
     </div>
@@ -343,7 +400,7 @@
         <span class="slider-value" id="valSliderIou">0.45</span>
       </div>
 
-      <div style="display: flex; gap: 10px;">
+      <div style="display: flex; gap: 10px; margin-left: auto;">
         <button id="btnResetSliders" class="secondary-btn" style="font-size: 0.76rem;">Reset Thresholds</button>
       </div>
     </div>

@@ -1,7 +1,8 @@
 /**
- * SMART VISION // Full-Stack Adaptive Perception Frontend Engine
+ * SMART VISION PRO // Full-Stack Adaptive Perception Frontend Engine
  * Real-time WebSocket streaming, continuous video playback, 30 FPS webcam tracking,
- * and dynamic condition-aware HUD diagnostics.
+ * dynamic condition-aware HUD diagnostics, live Chart.js charts, dual split-view,
+ * and SQLite session analytics reporting.
  */
 
 // UI Element Selectors
@@ -12,6 +13,7 @@ let ws = null;
 let wsConnected = false;
 let currentSource = 'video'; // 'video' | 'webcam' | 'image'
 let adaptiveEnabled = true;
+let splitViewEnabled = false;
 let isStreaming = false;
 let awaitingResponse = false;
 let cameraStream = null;
@@ -19,9 +21,17 @@ let currentFrameIndex = 0;
 let loopVideo = true;
 let selectedImageFile = null;
 
+// Session Tracking State
+let currentSessionId = null;
+
 // Timing & FPS
 let lastFrameTime = performance.now();
 let fpsSmoothed = 0;
+
+// Chart.js Instances
+let fpsLatencyChart = null;
+let qualityTelemetryChart = null;
+const MAX_CHART_POINTS = 30;
 
 // Offscreen Processing Canvas
 const offCanvas = $('offscreenCanvas');
@@ -33,6 +43,203 @@ const internalWebcam = $('internalWebcam');
 const displayImage = $('displayImage');
 const viewportPlaceholder = $('viewportPlaceholder');
 const hudOverlay = $('hudOverlay');
+
+// Initialize Charts
+function initCharts() {
+  if (typeof Chart === 'undefined') return;
+
+  const chartDefaultOpts = {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: false,
+    plugins: {
+      legend: {
+        labels: { color: '#9ca3af', font: { size: 10, family: 'Inter' } }
+      }
+    },
+    scales: {
+      x: {
+        display: false,
+        grid: { color: 'rgba(255, 255, 255, 0.05)' }
+      },
+      y: {
+        ticks: { color: '#6b7280', font: { size: 9, family: 'JetBrains Mono' } },
+        grid: { color: 'rgba(255, 255, 255, 0.05)' }
+      }
+    }
+  };
+
+  const ctxFps = $('fpsLatencyChart')?.getContext('2d');
+  if (ctxFps) {
+    fpsLatencyChart = new Chart(ctxFps, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: 'FPS',
+            data: [],
+            borderColor: '#10b981',
+            backgroundColor: 'rgba(16, 185, 129, 0.1)',
+            borderWidth: 2,
+            tension: 0.3,
+            fill: true,
+            yAxisID: 'y'
+          },
+          {
+            label: 'Latency (ms)',
+            data: [],
+            borderColor: '#06b6d4',
+            backgroundColor: 'transparent',
+            borderWidth: 1.5,
+            borderDash: [4, 4],
+            tension: 0.2,
+            yAxisID: 'y1'
+          }
+        ]
+      },
+      options: {
+        ...chartDefaultOpts,
+        scales: {
+          x: chartDefaultOpts.scales.x,
+          y: {
+            position: 'left',
+            min: 0,
+            ticks: { color: '#10b981', font: { size: 9, family: 'JetBrains Mono' } },
+            grid: { color: 'rgba(255, 255, 255, 0.05)' }
+          },
+          y1: {
+            position: 'right',
+            min: 0,
+            grid: { display: false },
+            ticks: { color: '#06b6d4', font: { size: 9, family: 'JetBrains Mono' } }
+          }
+        }
+      }
+    });
+  }
+
+  const ctxQuality = $('qualityTelemetryChart')?.getContext('2d');
+  if (ctxQuality) {
+    qualityTelemetryChart = new Chart(ctxQuality, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: 'Brightness (μ_g)',
+            data: [],
+            borderColor: '#f59e0b',
+            backgroundColor: 'rgba(245, 158, 11, 0.1)',
+            borderWidth: 2,
+            tension: 0.3,
+            fill: true,
+            yAxisID: 'y'
+          },
+          {
+            label: 'Sharpness (σ_L²)',
+            data: [],
+            borderColor: '#8b5cf6',
+            backgroundColor: 'transparent',
+            borderWidth: 2,
+            tension: 0.3,
+            yAxisID: 'y1'
+          }
+        ]
+      },
+      options: {
+        ...chartDefaultOpts,
+        scales: {
+          x: chartDefaultOpts.scales.x,
+          y: {
+            position: 'left',
+            min: 0,
+            max: 255,
+            ticks: { color: '#f59e0b', font: { size: 9, family: 'JetBrains Mono' } },
+            grid: { color: 'rgba(255, 255, 255, 0.05)' }
+          },
+          y1: {
+            position: 'right',
+            min: 0,
+            grid: { display: false },
+            ticks: { color: '#8b5cf6', font: { size: 9, family: 'JetBrains Mono' } }
+          }
+        }
+      }
+    });
+  }
+}
+
+function updateCharts(fps, latency, brightness, sharpness) {
+  const timestamp = new Date().toLocaleTimeString();
+
+  if (fpsLatencyChart) {
+    const ds = fpsLatencyChart.data;
+    ds.labels.push(timestamp);
+    ds.datasets[0].data.push(fps);
+    ds.datasets[1].data.push(latency);
+    if (ds.labels.length > MAX_CHART_POINTS) {
+      ds.labels.shift();
+      ds.datasets[0].data.shift();
+      ds.datasets[1].data.shift();
+    }
+    fpsLatencyChart.update('none');
+    $('chartSpeedSubtitle').textContent = `Now: ${fps} FPS | ${latency} ms`;
+  }
+
+  if (qualityTelemetryChart) {
+    const ds = qualityTelemetryChart.data;
+    ds.labels.push(timestamp);
+    ds.datasets[0].data.push(brightness);
+    ds.datasets[1].data.push(sharpness);
+    if (ds.labels.length > MAX_CHART_POINTS) {
+      ds.labels.shift();
+      ds.datasets[0].data.shift();
+      ds.datasets[1].data.shift();
+    }
+    qualityTelemetryChart.update('none');
+    $('chartQualitySubtitle').textContent = `μ_g: ${brightness} | σ_L²: ${sharpness}`;
+  }
+}
+
+// Session Lifecycle
+async function startSession(sourceName = "") {
+  currentSessionId = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const badge = $('globalSessionBadge');
+  badge.className = 'session-badge recording';
+  badge.textContent = `REC: ${currentSessionId.substring(0, 15)}...`;
+
+  try {
+    await fetch('/api/analytics/session/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session_id: currentSessionId,
+        source_type: currentSource,
+        source_name: sourceName || (currentSource === 'video' ? (internalVideo.dataset.title || 'Video') : 'Live Webcam'),
+      }),
+    });
+  } catch (e) {
+    console.warn('[SmartVision] Failed to initialize analytics session:', e);
+  }
+}
+
+async function stopSession() {
+  if (!currentSessionId) return;
+  const sid = currentSessionId;
+  currentSessionId = null;
+
+  const badge = $('globalSessionBadge');
+  badge.className = 'session-badge idle';
+  badge.textContent = 'Session: Idle';
+
+  try {
+    await fetch(`/api/analytics/session/${sid}/stop`, { method: 'POST' });
+    loadSessionsList();
+  } catch (e) {
+    console.warn('[SmartVision] Failed to stop session:', e);
+  }
+}
 
 // Initialize WebSocket connection
 function initWebSocket() {
@@ -51,7 +258,6 @@ function initWebSocket() {
       $('connDot').className = 'status-dot online';
       console.log('[SmartVision] WebSocket connected successfully');
 
-      // If video is loaded and waiting, render initial freeze frame
       if (currentSource === 'video' && internalVideo.readyState >= 2 && !isStreaming) {
         renderSingleFreezeFrame(internalVideo);
       }
@@ -89,15 +295,14 @@ $('adaptiveToggleBtn').onclick = () => {
   adaptiveEnabled = !adaptiveEnabled;
   if (adaptiveEnabled) {
     $('adaptiveToggleBtn').className = 'toggle-btn active';
-    $('adaptiveToggleText').textContent = 'ENABLED';
+    $('adaptiveToggleText').textContent = 'ON';
     $('diagAdaptiveStatus').innerHTML = '<span style="color: var(--emerald);">Active & Gated</span>';
   } else {
     $('adaptiveToggleBtn').className = 'toggle-btn';
-    $('adaptiveToggleText').textContent = 'DISABLED (RAW)';
+    $('adaptiveToggleText').textContent = 'OFF (RAW)';
     $('diagAdaptiveStatus').innerHTML = '<span style="color: var(--amber);">Disabled (Raw Baseline)</span>';
   }
 
-  // If paused or idle, immediately refresh current frame to reflect toggle change
   if (!isStreaming) {
     if (currentSource === 'video' && internalVideo.readyState >= 2) {
       renderSingleFreezeFrame(internalVideo);
@@ -105,17 +310,47 @@ $('adaptiveToggleBtn').onclick = () => {
   }
 };
 
-// Subtabs Switching (Right Deck)
-document.querySelectorAll('.subtab-btn').forEach((btn) => {
-  btn.onclick = () => {
-    document.querySelectorAll('.subtab-btn').forEach((b) => b.classList.remove('active'));
-    document.querySelectorAll('.tab-pane').forEach((p) => p.classList.remove('active'));
+// Dual Split-View Toggle
+function toggleSplitView() {
+  splitViewEnabled = !splitViewEnabled;
+  const btnHeader = $('splitViewToggleBtn');
+  const txtHeader = $('splitViewToggleText');
+  const btnHud = $('btnDualViewHud');
 
-    btn.classList.add('active');
-    const targetId = btn.dataset.subtab.replace('tab', 'pane');
-    const pane = $(targetId);
-    if (pane) pane.classList.add('active');
-  };
+  if (splitViewEnabled) {
+    btnHeader.className = 'toggle-btn active';
+    txtHeader.textContent = 'ON (SIDE-BY-SIDE)';
+    btnHud.style.borderColor = 'var(--cyan)';
+    btnHud.style.color = 'var(--cyan)';
+  } else {
+    btnHeader.className = 'toggle-btn';
+    txtHeader.textContent = 'OFF';
+    btnHud.style.borderColor = '';
+    btnHud.style.color = '';
+  }
+
+  if (!isStreaming && currentSource === 'video' && internalVideo.readyState >= 2) {
+    renderSingleFreezeFrame(internalVideo);
+  }
+}
+
+$('splitViewToggleBtn').onclick = toggleSplitView;
+$('btnDualViewHud').onclick = toggleSplitView;
+
+// Subtabs Switching (Right Deck)
+function activateSubtab(tabKey) {
+  document.querySelectorAll('.subtab-btn').forEach((b) => b.classList.remove('active'));
+  document.querySelectorAll('.tab-pane').forEach((p) => p.classList.remove('active'));
+  const btn = document.querySelector(`.subtab-btn[data-subtab="${tabKey}"]`);
+  if (btn) btn.classList.add('active');
+  const paneId = tabKey.replace('tab', 'pane');
+  const pane = $(paneId);
+  if (pane) pane.classList.add('active');
+  if (tabKey === 'tabHistory') loadSessionsList();
+}
+
+document.querySelectorAll('.subtab-btn').forEach((btn) => {
+  btn.onclick = () => activateSubtab(btn.dataset.subtab);
 });
 
 // Source Tabs Switching (Video vs Webcam vs Image)
@@ -126,7 +361,6 @@ $('tabImage').onclick = () => switchSource('image');
 function switchSource(source) {
   if (currentSource === source) return;
 
-  // 1. Completely stop any ongoing stream from previous source
   stopAllStreaming();
 
   currentSource = source;
@@ -138,15 +372,12 @@ function switchSource(source) {
   $('webcamDeck').style.display = source === 'webcam' ? 'flex' : 'none';
   $('imageDeck').style.display = source === 'image' ? 'flex' : 'none';
 
-  // 2. Reset Viewport and Panels to eliminate frozen old frames
   resetViewportAndPanels(source);
 
-  // 3. Set up new source mode
   if (source === 'webcam') {
     $('globalModeHint').textContent = 'Source: Live Webcam Feed (30 FPS Target)';
   } else if (source === 'video') {
     $('globalModeHint').textContent = 'Source: Continuous Video Lab Player';
-    // If a video was loaded, show its first frame cleanly
     if (internalVideo.src) {
       if (internalVideo.readyState >= 2) {
         renderSingleFreezeFrame(internalVideo);
@@ -169,17 +400,19 @@ function switchSource(source) {
 }
 
 function stopAllStreaming() {
+  if (isStreaming) {
+    stopSession();
+  }
+
   isStreaming = false;
   awaitingResponse = false;
 
-  // Pause video
   if (!internalVideo.paused) {
     internalVideo.pause();
   }
   $('playIcon').textContent = '▶';
   $('playText').textContent = 'Play Video';
 
-  // Stop camera tracks
   if (cameraStream) {
     cameraStream.getTracks().forEach((track) => track.stop());
     cameraStream = null;
@@ -189,13 +422,11 @@ function stopAllStreaming() {
 }
 
 function resetViewportAndPanels(targetSource) {
-  // Clear displayed frame to prevent freezing old frames across tabs
   displayImage.src = '';
   displayImage.style.display = 'none';
   hudOverlay.style.display = 'none';
   viewportPlaceholder.style.display = 'flex';
 
-  // Customize placeholder for the incoming mode
   if (targetSource === 'webcam') {
     $('placeholderIcon').textContent = '📷';
     $('placeholderTitle').textContent = 'Live Webcam Ready';
@@ -210,7 +441,6 @@ function resetViewportAndPanels(targetSource) {
     $('placeholderSubtitle').textContent = 'Select a benchmark video below, upload your own, or press Play Video!';
   }
 
-  // Reset telemetry readouts
   fpsSmoothed = 0;
   $('hudFps').textContent = 'FPS: 0.0';
   $('hudFps').className = 'hud-chip';
@@ -220,11 +450,9 @@ function resetViewportAndPanels(targetSource) {
   $('hudTracked').textContent = 'TRACKED: 0 INSTANCES';
   $('countBadge').textContent = '0';
 
-  // Reset condition badge
   $('hudConditionBadge').className = 'hud-condition-badge clean';
   $('hudConditionText').textContent = 'READY // IDLE';
 
-  // Reset gauges
   $('valBrightness').textContent = '—';
   $('valSharpness').textContent = '—';
   $('fillBrightness').style.width = '0%';
@@ -234,12 +462,11 @@ function resetViewportAndPanels(targetSource) {
   $('diagAction').textContent = 'Standby';
   $('diagSpeed').textContent = '0 ms (~0 FPS)';
 
-  // Reset detections and scene relationships
-  $('classChipsContainer').innerHTML = '<span style="color: var(--text-dim); font-size: 0.8rem;">No objects detected in current view.</span>';
-  $('trackedObjectsList').innerHTML = '<div style="color: var(--text-dim); font-size: 0.8rem; padding: 6px;">No active track instances.</div>';
-  $('relationshipsList').innerHTML = '<div style="color: var(--text-dim); font-size: 0.8rem; padding: 6px;">No spatial relationships detected.</div>';
+  // Keep prior detection and scene relationship cards visible if available, or show ready prompt
+  if (!$('classChipsContainer').children.length || $('classChipsContainer').textContent.includes('No objects')) {
+    $('classChipsContainer').innerHTML = '<span style="color: var(--text-dim); font-size: 0.8rem;">Select or play a stream to view objects.</span>';
+  }
 
-  // Reset server tracking state asynchronously
   fetch('/api/reset-tracking', { method: 'POST' }).catch(() => {});
 }
 
@@ -250,13 +477,11 @@ function resetViewportAndPanels(targetSource) {
 function handleStreamResult(data) {
   if (!data || !data.image) return;
 
-  // Render processed image
   displayImage.src = 'data:image/jpeg;base64,' + data.image;
   displayImage.style.display = 'block';
   viewportPlaceholder.style.display = 'none';
   hudOverlay.style.display = 'flex';
 
-  // Update FPS & Timing
   const now = performance.now();
   const delta = (now - lastFrameTime) / 1000;
   lastFrameTime = now;
@@ -269,7 +494,6 @@ function handleStreamResult(data) {
   const fpsDisplay = Math.round(fpsSmoothed || m.fps || 0);
   const latencyDisplay = m.latency_ms || 0;
 
-  // HUD elements
   const hudFps = $('hudFps');
   hudFps.textContent = `FPS: ${fpsDisplay}`;
   hudFps.className =
@@ -285,7 +509,6 @@ function handleStreamResult(data) {
   $('hudTracked').textContent = `TRACKED: ${m.tracked_count || 0} INSTANCES`;
   $('countBadge').textContent = m.object_count || 0;
 
-  // Adaptive condition badge on HUD
   const ad = data.adaptive || {};
   const condBadge = $('hudConditionBadge');
   const condText = $('hudConditionText');
@@ -301,14 +524,12 @@ function handleStreamResult(data) {
     condText.textContent = 'HEALTHY // PASSTHROUGH';
   }
 
-  // Update Gauges in Diagnostics Tab
   const bVal = ad.brightness !== null && ad.brightness !== undefined ? ad.brightness : 0;
   const sVal = ad.sharpness !== null && ad.sharpness !== undefined ? ad.sharpness : 0;
 
   $('valBrightness').textContent = bVal.toFixed(1);
   $('valSharpness').textContent = sVal.toFixed(1);
 
-  // Percentage fills for gauges
   const bPct = Math.min(100, Math.max(0, (bVal / 255) * 100));
   const sPct = Math.min(100, Math.max(0, (sVal / 400) * 100));
   $('fillBrightness').style.width = `${bPct}%`;
@@ -322,6 +543,9 @@ function handleStreamResult(data) {
   $('diagConfShift').textContent = `${(parseFloat($('sliderConf').value)).toFixed(2)} → ${(ad.conf_used || 0.25).toFixed(2)}`;
   $('diagAction').textContent = ad.summary || 'None';
   $('diagSpeed').textContent = `${latencyDisplay} ms (~${fpsDisplay} FPS)`;
+
+  // Update Live Charts
+  updateCharts(fpsDisplay, latencyDisplay, bVal, sVal);
 
   // Update Detections Tab
   const meta = data.metadata || {};
@@ -399,7 +623,6 @@ async function pumpNextFrame(sourceElement) {
   }
 
   if (!awaitingResponse && wsConnected && ws.readyState === WebSocket.OPEN) {
-    // Maintain max 640px width to keep CPU inference fast & roundtrip snappy
     const targetW = 640;
     const targetH = Math.round((targetW * h) / w);
 
@@ -417,13 +640,14 @@ async function pumpNextFrame(sourceElement) {
         image: dataUrl,
         tracking: true,
         adaptive: adaptiveEnabled,
+        split_view: splitViewEnabled,
+        session_id: currentSessionId,
         conf: parseFloat($('sliderConf').value),
         iou: parseFloat($('sliderIou').value),
       })
     );
   }
 
-  // Continue streaming loop
   if (isStreaming) {
     requestAnimationFrame(() => pumpNextFrame(sourceElement));
   }
@@ -433,7 +657,6 @@ async function pumpNextFrame(sourceElement) {
 // Video Lab Player Controls
 // -------------------------------------------------------------
 
-// Populate sample videos
 async function loadSampleVideos() {
   try {
     const res = await fetch('/api/sample-videos');
@@ -448,71 +671,65 @@ async function loadSampleVideos() {
 
       let tagClass = 'sample-tag';
       if (v.tag === 'Low-Light') tagClass += ' low-light';
-      else if (v.tag === 'Motion Blur') tagClass += ' motion-blur';
+      else if (v.tag === 'Motion Blur') tagClass += ' blur';
       else if (v.tag === 'Daylight') tagClass += ' daylight';
 
       card.innerHTML = `
-        <span class="${tagClass}">${v.tag}</span>
-        <div class="sample-title" title="${v.title}">${v.title}</div>
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
+          <div class="sample-title">${v.title}</div>
+          <span class="${tagClass}">${v.tag}</span>
+        </div>
         <div class="sample-desc">${v.description}</div>
+        <div class="sample-meta">${v.filename} (${v.size_mb} MB)</div>
       `;
 
       card.onclick = () => {
         document.querySelectorAll('.sample-card').forEach((c) => c.classList.remove('active'));
         card.classList.add('active');
-        loadVideoSource(v.url);
+        loadVideoSource(v.url, v.title);
       };
 
       container.appendChild(card);
     });
 
     if (videos.length > 0) {
-      loadVideoSource(videos[0].url);
+      loadVideoSource(videos[0].url, videos[0].title);
     }
   } catch (err) {
-    console.error('[SmartVision] Failed to load sample videos:', err);
+    console.error('[SmartVision] Failed to load sample videos catalog:', err);
   }
 }
 
-function loadVideoSource(url) {
+function loadVideoSource(url, title = "") {
   stopAllStreaming();
-  resetViewportAndPanels('video');
-
+  internalVideo.dataset.title = title;
   internalVideo.src = url;
   internalVideo.load();
-  $('btnPlayPause').disabled = false;
-  $('playIcon').textContent = '▶';
-  $('playText').textContent = 'Play Video';
 
-  internalVideo.onloadeddata = () => {
-    updateTimeline();
-    // Render initial frame of this video immediately
-    renderSingleFreezeFrame(internalVideo);
+  internalVideo.onloadedmetadata = () => {
+    $('videoTimeline').max = internalVideo.duration;
+    updateTimeReadout();
+    internalVideo.currentTime = 0.05;
   };
 
   internalVideo.onseeked = () => {
-    // Process single freeze frame upon seek
-    renderSingleFreezeFrame(internalVideo);
+    if (!isStreaming) {
+      renderSingleFreezeFrame(internalVideo);
+    }
   };
 }
 
-// File input custom video
-$('videoFileInput').onchange = (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const url = URL.createObjectURL(file);
-  loadVideoSource(url);
-};
-
-// Play / Pause Toggle
 $('btnPlayPause').onclick = () => {
   if (internalVideo.paused) {
+    startSession(internalVideo.dataset.title || 'Video Lab');
     internalVideo.play();
     isStreaming = true;
     $('playIcon').textContent = '⏸';
     $('playText').textContent = 'Pause Video';
+    activateSubtab('tabCharts'); // Show live charts immediately on play
     pumpNextFrame(internalVideo);
   } else {
+    stopSession();
     internalVideo.pause();
     isStreaming = false;
     $('playIcon').textContent = '▶';
@@ -520,9 +737,9 @@ $('btnPlayPause').onclick = () => {
   }
 };
 
-// Video Timeline Scrubbing
 internalVideo.ontimeupdate = () => {
-  updateTimeline();
+  $('videoTimeline').value = internalVideo.currentTime;
+  updateTimeReadout();
 };
 
 internalVideo.onended = () => {
@@ -530,32 +747,30 @@ internalVideo.onended = () => {
     internalVideo.currentTime = 0;
     internalVideo.play();
   } else {
+    stopSession();
     isStreaming = false;
     $('playIcon').textContent = '▶';
     $('playText').textContent = 'Play Video';
   }
 };
 
-function updateTimeline() {
-  const cur = internalVideo.currentTime || 0;
-  const dur = internalVideo.duration || 1;
-  $('videoTimeline').value = (cur / dur) * 100;
-  $('timeReadout').textContent = `${formatTime(cur)} / ${formatTime(dur)}`;
-}
-
 $('videoTimeline').oninput = (e) => {
-  const dur = internalVideo.duration || 1;
-  const targetTime = (parseFloat(e.target.value) / 100) * dur;
-  internalVideo.currentTime = targetTime;
+  internalVideo.currentTime = e.target.value;
+  updateTimeReadout();
 };
 
-function formatTime(seconds) {
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+function updateTimeReadout() {
+  const cur = formatTime(internalVideo.currentTime || 0);
+  const dur = formatTime(internalVideo.duration || 0);
+  $('timeReadout').textContent = `${cur} / ${dur}`;
 }
 
-// Skip Buttons
+function formatTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
 $('btnRewind').onclick = () => {
   internalVideo.currentTime = Math.max(0, internalVideo.currentTime - 3);
 };
@@ -564,84 +779,78 @@ $('btnForward').onclick = () => {
   internalVideo.currentTime = Math.min(internalVideo.duration, internalVideo.currentTime + 3);
 };
 
-// Playback Speed
+$('btnResetTrack').onclick = () => {
+  fetch('/api/reset-tracking', { method: 'POST' }).catch(() => {});
+};
+
 $('speedSelect').onchange = (e) => {
   internalVideo.playbackRate = parseFloat(e.target.value);
 };
 
-// Loop Button
 $('btnLoopToggle').onclick = () => {
   loopVideo = !loopVideo;
   $('btnLoopToggle').className = loopVideo ? 'secondary-btn active' : 'secondary-btn';
-  $('btnLoopToggle').textContent = `🔁 Loop: ${loopVideo ? 'ON' : 'OFF'}`;
+  $('btnLoopToggle').textContent = loopVideo ? '🔁 Loop: ON' : '🔁 Loop: OFF';
 };
 
-// Reset ByteTrack
-$('btnResetTrack').onclick = async () => {
-  await fetch('/api/reset-tracking', { method: 'POST' });
-  $('btnResetTrack').textContent = '✓ Reset!';
-  setTimeout(() => ($('btnResetTrack').textContent = '🔄 Reset IDs'), 1500);
+$('videoFileInput').onchange = (e) => {
+  const file = e.target.files[0];
+  if (file) {
+    const url = URL.createObjectURL(file);
+    document.querySelectorAll('.sample-card').forEach((c) => c.classList.remove('active'));
+    loadVideoSource(url, file.name);
+  }
 };
-
-$('btnWebcamResetTrack').onclick = $('btnResetTrack').onclick;
 
 // -------------------------------------------------------------
-// Live Webcam (30 FPS Stream)
+// Live Webcam Controls
 // -------------------------------------------------------------
 
 $('btnWebcamStart').onclick = async () => {
-  if (isStreaming && cameraStream) {
-    // User clicked Stop
+  if (isStreaming) {
+    stopSession();
     stopAllStreaming();
-    resetViewportAndPanels('webcam');
     return;
   }
 
   try {
-    $('webcamBtnText').textContent = 'Requesting Camera...';
     cameraStream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        width: { ideal: 640 },
-        height: { ideal: 480 },
-        frameRate: { ideal: 30 },
-      },
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
       audio: false,
     });
-
     internalWebcam.srcObject = cameraStream;
     await internalWebcam.play();
 
+    startSession('Live Webcam (30 FPS)');
     isStreaming = true;
     $('webcamBtnText').textContent = 'Stop Live Camera';
-    $('globalModeHint').textContent = 'Streaming: Live Hardware Webcam (30 FPS)';
-
+    activateSubtab('tabCharts'); // Auto-show charts on webcam start
     pumpNextFrame(internalWebcam);
   } catch (err) {
-    console.error('[SmartVision] Webcam error:', err);
-    alert('Could not start camera: ' + err.message + '\nEnsure camera permissions are granted.');
-    $('webcamBtnText').textContent = 'Start Live Camera';
-    resetViewportAndPanels('webcam');
+    alert('Failed to access webcam: ' + err.message);
   }
 };
 
+$('btnWebcamResetTrack').onclick = () => {
+  fetch('/api/reset-tracking', { method: 'POST' }).catch(() => {});
+};
+
 // -------------------------------------------------------------
-// Static Image Inspection
+// Static Image Controls
 // -------------------------------------------------------------
 
 $('imageFileInput').onchange = (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  selectedImageFile = file;
-  $('btnRunImageDetect').disabled = false;
-
-  // Render preview immediately
-  const reader = new FileReader();
-  reader.onload = (ev) => {
-    displayImage.src = ev.target.result;
-    displayImage.style.display = 'block';
-    viewportPlaceholder.style.display = 'none';
-  };
-  reader.readAsDataURL(file);
+  selectedImageFile = e.target.files[0];
+  if (selectedImageFile) {
+    $('btnRunImageDetect').disabled = false;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      displayImage.src = ev.target.result;
+      displayImage.style.display = 'block';
+      viewportPlaceholder.style.display = 'none';
+    };
+    reader.readAsDataURL(selectedImageFile);
+  }
 };
 
 $('btnRunImageDetect').onclick = async () => {
@@ -662,6 +871,8 @@ $('btnRunImageDetect').onclick = async () => {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     handleStreamResult(data);
+    // Auto-switch to detections tab after image analysis completes
+    activateSubtab('tabDetections');
   } catch (err) {
     alert('Detection error: ' + err.message);
   } finally {
@@ -687,12 +898,13 @@ function renderSingleFreezeFrame(sourceElement) {
         image: dataUrl,
         tracking: true,
         adaptive: adaptiveEnabled,
+        split_view: splitViewEnabled,
+        session_id: currentSessionId,
         conf: parseFloat($('sliderConf').value),
         iou: parseFloat($('sliderIou').value),
       })
     );
   } else {
-    // Fast HTTP POST fallback while WS is connecting
     offCanvas.toBlob(async (blob) => {
       if (!blob) return;
       const form = new FormData();
@@ -763,10 +975,68 @@ async function submitVQAQuestion(q) {
 }
 
 // -------------------------------------------------------------
+// Session History & Reporting (SQLite Backend)
+// -------------------------------------------------------------
+
+async function loadSessionsList() {
+  const container = $('sessionsList');
+  container.innerHTML = '<div style="color: var(--text-dim); font-size: 0.8rem; padding: 10px; text-align: center;">Loading session records...</div>';
+
+  try {
+    const res = await fetch('/api/analytics/sessions');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const sessions = await res.json();
+
+    if (!sessions || sessions.length === 0) {
+      container.innerHTML = `
+        <div style="color: var(--text-dim); font-size: 0.8rem; padding: 15px; text-align: center;">
+          No sessions recorded yet. Stream video or webcam to automatically generate analytics records!
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = sessions.map((s) => {
+      const dateStr = new Date(s.created_at * 1000).toLocaleString();
+      const classesList = s.unique_classes && s.unique_classes.length ? s.unique_classes.join(', ') : 'None';
+      return `
+        <div class="session-card">
+          <div class="session-card-header">
+            <span class="session-id">${s.id}</span>
+            <span class="session-date">${dateStr}</span>
+          </div>
+          <div style="font-weight: 600; font-size: 0.82rem; color: #fff;">
+            ${s.source_name || s.source_type} (${s.source_type.toUpperCase()})
+          </div>
+          <div class="session-meta-row">
+            <span class="session-meta-chip">Frames: <b>${s.total_frames}</b></span>
+            <span class="session-meta-chip">Avg FPS: <b>${s.avg_fps}</b></span>
+            <span class="session-meta-chip">Avg Latency: <b>${s.avg_latency_ms} ms</b></span>
+            <span class="session-meta-chip">Enhanced: <b>${s.enhanced_frames}</b></span>
+            <span class="session-meta-chip">Tracked IDs: <b>${s.unique_track_ids}</b></span>
+          </div>
+          <div style="font-size: 0.72rem; color: var(--text-muted);">
+            Classes: <span style="color: var(--cyan);">${classesList}</span>
+          </div>
+          <div class="session-card-actions">
+            <a href="/api/analytics/session/${s.id}/export-csv" class="btn-export" download>
+              ⬇️ Export CSV Report
+            </a>
+          </div>
+        </div>
+      `;
+    }).join('');
+  } catch (e) {
+    container.innerHTML = `<div style="color: var(--rose); font-size: 0.8rem; padding: 10px;">Failed to load sessions: ${e.message}</div>`;
+  }
+}
+
+$('btnRefreshSessions').onclick = loadSessionsList;
+
+// -------------------------------------------------------------
 // Viewport Tools & Sliders
 // -------------------------------------------------------------
 
-// Snapshot Download
 $('btnSnapshot').onclick = () => {
   if (!displayImage.src) return;
   const link = document.createElement('a');
@@ -775,7 +1045,6 @@ $('btnSnapshot').onclick = () => {
   link.click();
 };
 
-// Fullscreen Viewport
 $('btnFullscreen').onclick = () => {
   const container = $('viewportContainer');
   if (!document.fullscreenElement) {
@@ -785,7 +1054,6 @@ $('btnFullscreen').onclick = () => {
   }
 };
 
-// Slider Updates
 $('sliderConf').oninput = (e) => {
   $('valSliderConf').textContent = parseFloat(e.target.value).toFixed(2);
 };
@@ -803,6 +1071,8 @@ $('btnResetSliders').onclick = () => {
 
 // Initialize on Load
 window.addEventListener('DOMContentLoaded', () => {
+  initCharts();
   initWebSocket();
   loadSampleVideos();
+  loadSessionsList();
 });

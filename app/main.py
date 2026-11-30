@@ -22,6 +22,7 @@ from app.tracking import ByteTrackAdapter
 from app.utils.visualization import annotate
 from app.vqa import QuestionRouter, VQAEngine, TransformersVLM
 from app.verification import ConfidenceAwareVerifier
+from app.analytics import AnalyticsManager
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -212,9 +213,13 @@ def process(
     adaptive_mode: Optional[bool] = None,
     conf: Optional[float] = None,
     iou: Optional[float] = None,
+    split_view: bool = False,
+    session_id: Optional[str] = None,
 ) -> dict:
     started = time.perf_counter()
     state["frame_index"] += 1
+
+    raw_image_copy = image.copy()
 
     if tracking:
         detections, ar = state["detector"].track(
@@ -233,7 +238,25 @@ def process(
     elapsed = (time.perf_counter() - started) * 1000
 
     annotated = annotate(image, detections, ar)
-    ok, encoded = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 85])
+
+    # Optional side-by-side split view (Raw Input vs Enhanced Detected Stream)
+    if split_view:
+        h, w = raw_image_copy.shape[:2]
+        # Label left half as RAW and right half as ADAPTIVE
+        cv2.putText(raw_image_copy, "RAW INPUT", (12, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
+        cv2.putText(raw_image_copy, "RAW INPUT", (12, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 1, cv2.LINE_AA)
+        
+        cv2.putText(annotated, "ADAPTIVE + DETECTIONS", (12, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2, cv2.LINE_AA)
+        cv2.putText(annotated, "ADAPTIVE + DETECTIONS", (12, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 1, cv2.LINE_AA)
+        
+        # Divider line
+        combined = np.hstack([raw_image_copy, annotated])
+        cv2.line(combined, (w, 0), (w, h), (0, 255, 255), 3)
+        final_render = combined
+    else:
+        final_render = annotated
+
+    ok, encoded = cv2.imencode(".jpg", final_render, [cv2.IMWRITE_JPEG_QUALITY, 85])
     state["last"], state["image"] = {"metadata": metadata, "relationships": relationships}, image
     verification = state["verifier"].candidates(detections)
 
@@ -249,7 +272,7 @@ def process(
         "was_enhanced": ar.was_enhanced if ar else False,
     }
 
-    return {
+    result_payload = {
         "image": base64.b64encode(encoded).decode() if ok else None,
         "detections": [d.to_dict() for d in detections],
         "metadata": metadata,
@@ -268,6 +291,14 @@ def process(
             "performed": False,
         },
     }
+
+    if session_id:
+        try:
+            AnalyticsManager.log_frame(session_id, result_payload)
+        except Exception as e:
+            logger.debug("Failed to log frame telemetry: %s", e)
+
+    return result_payload
 
 
 @app.post("/api/detect")
@@ -327,6 +358,8 @@ async def websocket_stream(websocket: WebSocket):
                 adaptive_mode=payload.get("adaptive", None),
                 conf=payload.get("conf", None),
                 iou=payload.get("iou", None),
+                split_view=payload.get("split_view", False),
+                session_id=payload.get("session_id", None),
             )
             await websocket.send_text(json.dumps(result))
     except WebSocketDisconnect:
@@ -355,6 +388,67 @@ def describe():
         raise HTTPException(409, "Process an image or video frame first.")
     return state["vqa"].describe(
         state["last"]["metadata"], state["last"]["relationships"], state["image"]
+    )
+
+
+# -------------------------------------------------------------
+# Analytics & Session Management API Endpoints
+# -------------------------------------------------------------
+
+class SessionStartRequest(BaseModel):
+    session_id: str
+    source_type: str = "video"
+    source_name: str = ""
+
+@app.post("/api/analytics/session/start")
+def start_analytics_session(req: SessionStartRequest):
+    sess = AnalyticsManager.create_session(req.session_id, req.source_type, req.source_name)
+    return {"status": "ok", "session": sess}
+
+@app.post("/api/analytics/session/{session_id}/stop")
+def stop_analytics_session(session_id: str):
+    sess = AnalyticsManager.finalize_session(session_id)
+    return {"status": "ok", "session": sess}
+
+@app.get("/api/analytics/sessions")
+def list_analytics_sessions(limit: int = 50):
+    return AnalyticsManager.list_sessions(limit)
+
+@app.get("/api/analytics/session/{session_id}")
+def get_analytics_session(session_id: str):
+    sess = AnalyticsManager.get_session(session_id)
+    if not sess:
+        raise HTTPException(404, "Session not found")
+    frames = AnalyticsManager.get_session_frames(session_id)
+    return {"session": sess, "frames": frames}
+
+@app.get("/api/analytics/session/{session_id}/export-csv")
+def export_session_csv(session_id: str):
+    import io, csv
+    from fastapi.responses import Response
+    sess = AnalyticsManager.get_session(session_id)
+    if not sess:
+        raise HTTPException(404, "Session not found")
+    frames = AnalyticsManager.get_session_frames(session_id, limit=5000)
+    
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "frame_index", "timestamp", "brightness", "sharpness", 
+        "was_enhanced", "fps", "latency_ms", "object_count", 
+        "tracked_count", "detected_classes"
+    ])
+    for f in frames:
+        writer.writerow([
+            f["frame_index"], f["timestamp"], f["brightness"], f["sharpness"],
+            f["was_enhanced"], f["fps"], f["latency_ms"], f["object_count"],
+            f["tracked_count"], ";".join(f.get("detected_classes", []))
+        ])
+    csv_data = output.getvalue()
+    return Response(
+        content=csv_data,
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=smart_vision_session_{session_id}.csv"}
     )
 
 
